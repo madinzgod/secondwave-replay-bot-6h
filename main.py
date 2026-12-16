@@ -17,19 +17,19 @@ import json
 import sys
 
 SOL = 1_000_000_000
-TICKET = 450_000_000          # 0.45 SOL main ticket
+TICKET = 800_000_000          # 0.8 SOL base, scaled by buyers
 MIN_TICKET = 50_000_000       # cap must allow at least 0.05 SOL
-FILLER_TICKET = 30_000_000    # 0.03 SOL guardrail filler
-MAX_POSITIONS = 5
-TAKE_PROFIT = 1.80            # +80% versus entry price
-STOP_LOSS = 0.70              # -30% versus entry price
-TRAIL_ARM = 1.50              # trailing arms at +50%
-TRAIL_GIVEBACK = 0.65         # exit after giving back 35% from peak
-TIME_STOP_SLOTS = 9_000       # about one hour
-STALL_SLOTS = 4_500
-FILLER_AFTER_SLOTS = 36_000   # last third of a 6h window
+FILLER_TICKET = 50_000_000    # 0.05 SOL guardrail filler
+MAX_POSITIONS = 8             # harness caps at 5, min() applies
+TAKE_PROFIT = 1.45            # +45% versus entry price
+STOP_LOSS = 0.82              # -18% versus entry price
+TRAIL_ARM = 1.25              # trailing arms at +25%
+TRAIL_GIVEBACK = 0.60         # keep 60% of peak price (40% gain giveback)
+TIME_STOP_SLOTS = 1_600
+STALL_SLOTS = 700
+FILLER_AFTER_SLOTS = 21_600   # 40% of a 6h window (54k slots)
 GUARDRAIL_MINTS = 20
-CASH_FLOOR = 8 * SOL
+CASH_FLOOR = 85 * SOL // 10   # 8.5 SOL equity floor
 
 
 class Curve:
@@ -66,6 +66,8 @@ class Bot:
         self.pending_buy = set()
         self.pending_sell = set()
         self.traded = set()
+        self.reentries = {}       # mint -> count (max 1)
+        self.pulled_back = set()  # mints seen >=25% below peak
         self.start_slot = None
         self.counter = 0
 
@@ -185,20 +187,29 @@ class Bot:
         late = slot - (self.start_slot or slot) >= FILLER_AFTER_SLOTS
         scored = []
         for mint, c in self.curves.items():
+            if c.peak_price and c.price <= c.peak_price * 0.75:
+                self.pulled_back.add(mint)
             if (mint in self.positions or mint in self.pending_buy
-                    or mint in self.traded or c.complete or not c.price
+                    or c.complete or not c.price
                     or c.first_price is None):
                 continue
             age = slot - c.created
             rise = c.price / c.first_price
             total = c.buy_sol + c.sell_sol
             share = c.buy_sol / total if total else 0.0
-            main_ok = (300 <= age <= 6_000 and c.trades >= 12
-                       and len(c.buyers) >= 8 and c.buy_sol >= 3 * SOL
-                       and share >= 0.70 and c.real_quote >= 4 * SOL
-                       and 1.5 <= rise <= 4.0
-                       and c.price >= c.peak_price * 0.75)
-            filler_ok = (late and len(self.traded) < GUARDRAIL_MINTS
+            fresh = mint not in self.traded
+            reentry_ok = (not fresh and self.reentries.get(mint, 0) < 1
+                          and mint in self.pulled_back
+                          and c.price >= c.peak_price * 0.90
+                          and share >= 0.65 and c.trades >= 25
+                          and len(c.buyers) >= 14
+                          and c.real_quote >= 18 * SOL)
+            main_ok = (fresh and 240 <= age <= 1_800 and c.trades >= 25
+                       and len(c.buyers) >= 14
+                       and share >= 0.62 and c.real_quote >= 18 * SOL
+                       and 1.4 <= rise <= 3.2
+                       and c.price >= c.peak_price * 0.82) or reentry_ok
+            filler_ok = (fresh and late and len(self.traded) < 12
                          and c.trades >= 5 and c.real_quote >= 2 * SOL
                          and age >= 150)
             if main_ok:
@@ -212,12 +223,13 @@ class Bot:
                 break
             if len(orders) >= self.caps["max_orders_per_batch"]:
                 break
-            cap = self.max_buy(self.curves[mint])
+            cap = min(self.max_buy(self.curves[mint]),
+                      self.curves[mint].real_quote * 6 // 1_000)
             if filler:
                 want = FILLER_TICKET
             else:
-                # Stronger distinct-buyer proof earns a bigger ticket.
-                want = TICKET + 25_000_000 * min(6, len(self.curves[mint].buyers) - 8)
+                want = min(TICKET + 20_000_000 * max(
+                    0, len(self.curves[mint].buyers) - 14), 1_200_000_000)
             amount = min(want, cap)
             if amount < (20_000_000 if filler else MIN_TICKET):
                 continue
@@ -225,6 +237,8 @@ class Bot:
                 continue
             orders.append(self.order("buy", mint, amount, 2_500))
             self.pending_buy.add(mint)
+            if mint in self.traded:
+                self.reentries[mint] = self.reentries.get(mint, 0) + 1
             self.entry[mint] = {"slot": slot, "price": self.curves[mint].price,
                                 "peak": self.curves[mint].price, "filler": filler}
             free -= amount + self.tx_fee()
