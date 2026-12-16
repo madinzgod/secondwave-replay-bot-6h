@@ -17,19 +17,19 @@ import json
 import sys
 
 SOL = 1_000_000_000
-TICKET = 55_000_000           # v6: risk per trade halved again vs v5
-MIN_TICKET = 25_000_000       # cap must allow at least 0.025 SOL
-FILLER_TICKET = 15_000_000    # guardrail filler, above 0.01 round-trip bar
+TICKET = 27_000_000           # v7: risk per trade halved again vs v6
+MIN_TICKET = 14_000_000       # cap must allow at least 0.014 SOL
+FILLER_TICKET = 12_000_000    # guardrail filler, above 0.01 round-trip bar
 MAX_POSITIONS = 8             # harness caps at 5, min() applies
-TAKE_PROFIT = 1.12            # bank +12% fast, pumps fade quickly
-STOP_LOSS = 0.97              # -3% hard stop, cut losers much faster
-TRAIL_ARM = 1.03              # trailing arms at +3%
-TRAIL_GIVEBACK = 0.90         # keep 90% of peak price
-TIME_STOP_SLOTS = 300
-STALL_SLOTS = 120
-FILLER_AFTER_SLOTS = 15_000   # filler earlier: guardrail needs 20 mints
+TAKE_PROFIT = 1.06            # bank +6% fast, pumps fade quickly
+STOP_LOSS = 0.985             # -1.5% hard stop, cut losers much faster
+TRAIL_ARM = 1.015             # trailing arms at +1.5%
+TRAIL_GIVEBACK = 0.95         # keep 95% of peak price
+TIME_STOP_SLOTS = 150
+STALL_SLOTS = 60
+FILLER_AFTER_SLOTS = 12_000   # filler earlier: guardrail needs 20 mints
 GUARDRAIL_MINTS = 20
-CASH_FLOOR = 99 * SOL // 10   # stop opening below 9.9 SOL equity
+CASH_FLOOR = 995 * SOL // 100  # stop opening below 9.95 SOL equity
 
 
 class Curve:
@@ -204,11 +204,11 @@ class Bot:
                           and share >= 0.65 and c.trades >= 25
                           and len(c.buyers) >= 14
                           and c.real_quote >= 18 * SOL)
-            main_ok = (fresh and 300 <= age <= 800 and c.trades >= 80
-                       and len(c.buyers) >= 48
-                       and share >= 0.80 and c.real_quote >= 55 * SOL
-                       and 1.1 <= rise <= 1.6
-                       and c.price >= c.peak_price * 0.97) or reentry_ok
+            main_ok = (fresh and 250 <= age <= 650 and c.trades >= 110
+                       and len(c.buyers) >= 64
+                       and share >= 0.85 and c.real_quote >= 70 * SOL
+                       and 1.05 <= rise <= 1.45
+                       and c.price >= c.peak_price * 0.985) or reentry_ok
             filler_ok = (fresh and late and len(self.traded) < GUARDRAIL_MINTS
                          and c.trades >= 5 and c.real_quote >= 2 * SOL
                          and age >= 150)
