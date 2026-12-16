@@ -17,19 +17,19 @@ import json
 import sys
 
 SOL = 1_000_000_000
-TICKET = 800_000_000          # 0.8 SOL base, scaled by buyers
+TICKET = 450_000_000          # v3: halved risk per trade after dev loss
 MIN_TICKET = 50_000_000       # cap must allow at least 0.05 SOL
-FILLER_TICKET = 50_000_000    # 0.05 SOL guardrail filler
+FILLER_TICKET = 30_000_000    # smaller guardrail filler
 MAX_POSITIONS = 8             # harness caps at 5, min() applies
-TAKE_PROFIT = 1.45            # +45% versus entry price
-STOP_LOSS = 0.82              # -18% versus entry price
-TRAIL_ARM = 1.25              # trailing arms at +25%
-TRAIL_GIVEBACK = 0.60         # keep 60% of peak price (40% gain giveback)
-TIME_STOP_SLOTS = 1_600
-STALL_SLOTS = 700
-FILLER_AFTER_SLOTS = 21_600   # 40% of a 6h window (54k slots)
+TAKE_PROFIT = 1.32            # bank +32% instead of waiting +45%
+STOP_LOSS = 0.88              # -12% hard stop, cut losers faster
+TRAIL_ARM = 1.15              # trailing arms at +15%
+TRAIL_GIVEBACK = 0.72         # keep 72% of peak price
+TIME_STOP_SLOTS = 1_000
+STALL_SLOTS = 400
+FILLER_AFTER_SLOTS = 27_000   # filler only in second half
 GUARDRAIL_MINTS = 20
-CASH_FLOOR = 85 * SOL // 10   # 8.5 SOL equity floor
+CASH_FLOOR = 9 * SOL          # stop opening below 9 SOL equity
 
 
 class Curve:
@@ -204,11 +204,11 @@ class Bot:
                           and share >= 0.65 and c.trades >= 25
                           and len(c.buyers) >= 14
                           and c.real_quote >= 18 * SOL)
-            main_ok = (fresh and 240 <= age <= 1_800 and c.trades >= 25
-                       and len(c.buyers) >= 14
-                       and share >= 0.62 and c.real_quote >= 18 * SOL
-                       and 1.4 <= rise <= 3.2
-                       and c.price >= c.peak_price * 0.82) or reentry_ok
+            main_ok = (fresh and 300 <= age <= 1_500 and c.trades >= 35
+                       and len(c.buyers) >= 20
+                       and share >= 0.68 and c.real_quote >= 25 * SOL
+                       and 1.3 <= rise <= 2.4
+                       and c.price >= c.peak_price * 0.88) or reentry_ok
             filler_ok = (fresh and late and len(self.traded) < 12
                          and c.trades >= 5 and c.real_quote >= 2 * SOL
                          and age >= 150)
@@ -224,12 +224,12 @@ class Bot:
             if len(orders) >= self.caps["max_orders_per_batch"]:
                 break
             cap = min(self.max_buy(self.curves[mint]),
-                      self.curves[mint].real_quote * 6 // 1_000)
+                      self.curves[mint].real_quote * 4 // 1_000)
             if filler:
                 want = FILLER_TICKET
             else:
-                want = min(TICKET + 20_000_000 * max(
-                    0, len(self.curves[mint].buyers) - 14), 1_200_000_000)
+                want = min(TICKET + 10_000_000 * max(
+                    0, len(self.curves[mint].buyers) - 20), 700_000_000)
             amount = min(want, cap)
             if amount < (20_000_000 if filler else MIN_TICKET):
                 continue
